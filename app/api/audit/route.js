@@ -1,38 +1,8 @@
-﻿import { GoogleGenAI, Type } from "@google/genai";
+﻿import Groq from "groq-sdk";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 
-const MOCK_FALLBACK = {
-  overallScore: 78,
-  dimensions: {
-    answerability: {
-      score: 85,
-      justification: "The content defines GEO clearly in the opening section and addresses key requirements directly.",
-      recommendations: [
-        "Move the core definition of GEO to the very first sentence.",
-        "Add a direct FAQ section answering 'What is AI search readiness?'."
-      ]
-    },
-    entityClarity: {
-      score: 70,
-      justification: "Main entities like Google AI Overviews and Perplexity are named, but some ambiguous pronouns are used in body paragraphs.",
-      recommendations: [
-        "Replace 'these tools' with explicit platform names in paragraph 3.",
-        "Include brand schema or explicit terminology anchors for proprietary features."
-      ]
-    },
-    structure: {
-      score: 80,
-      justification: "Good header structure and bullet points, but paragraphs 2 and 4 are slightly dense walls of text.",
-      recommendations: [
-        "Break paragraph 2 into 2-3 shorter sentences.",
-        "Use bolding for key takeaways inside lists."
-      ]
-    }
-  }
-};
-
-const SYSTEM_PROMPT = `You are an AI Search Readiness auditor. You score web content on how well it will be understood, extracted, and cited by AI-generated search results (ChatGPT, Perplexity, Google AI Overviews, Gemini).
+const SYSTEM_PROMPT = `You are an AI Search Readiness auditor. You score web content on how well it will be understood, extracted, and cited by AI-generated search results (ChatGPT, Perplexity, Google AI Overviews).
 
 Score the content on exactly three dimensions, each 0-100:
 
@@ -42,48 +12,29 @@ Score the content on exactly three dimensions, each 0-100:
 
 3. STRUCTURE - Does the content use clear headings, short paragraphs, and scannable formatting (lists, bolded key terms) that make it easy to extract discrete facts? Penalize wall-of-text formatting.
 
-For each dimension, give a numeric score, a one-sentence justification, and 1-3 specific, actionable recommendations tied to actual phrases or sections in the content (not generic advice).`;
+For each dimension, give a numeric score, a one-sentence justification, and 1-3 specific, actionable recommendations tied to actual phrases or sections in the content (not generic advice).
 
-const RESPONSE_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    overallScore: { type: Type.NUMBER },
-    dimensions: {
-      type: Type.OBJECT,
-      properties: {
-        answerability: {
-          type: Type.OBJECT,
-          properties: {
-            score: { type: Type.NUMBER },
-            justification: { type: Type.STRING },
-            recommendations: { type: Type.ARRAY, items: { type: Type.STRING } },
-          },
-          required: ["score", "justification", "recommendations"],
-        },
-        entityClarity: {
-          type: Type.OBJECT,
-          properties: {
-            score: { type: Type.NUMBER },
-            justification: { type: Type.STRING },
-            recommendations: { type: Type.ARRAY, items: { type: Type.STRING } },
-          },
-          required: ["score", "justification", "recommendations"],
-        },
-        structure: {
-          type: Type.OBJECT,
-          properties: {
-            score: { type: Type.NUMBER },
-            justification: { type: Type.STRING },
-            recommendations: { type: Type.ARRAY, items: { type: Type.STRING } },
-          },
-          required: ["score", "justification", "recommendations"],
-        },
-      },
-      required: ["answerability", "entityClarity", "structure"],
+You MUST output your response in valid JSON format exactly matching this schema:
+{
+  "overallScore": 85,
+  "dimensions": {
+    "answerability": {
+      "score": 90,
+      "justification": "Clear and direct.",
+      "recommendations": ["Do this", "Do that"]
     },
-  },
-  required: ["overallScore", "dimensions"],
-};
+    "entityClarity": {
+      "score": 80,
+      "justification": "Good entities.",
+      "recommendations": ["Fix this"]
+    },
+    "structure": {
+      "score": 85,
+      "justification": "Good formatting.",
+      "recommendations": ["Add bullet points"]
+    }
+  }
+}`;
 
 function isValidAuditResult(data) {
   if (!data || typeof data !== "object") return false;
@@ -120,31 +71,31 @@ async function sendWebhookNotification(auditResult, contentSnippet) {
   }
 }
 
-async function callGeminiWithRetry(content) {
-  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+async function callGroqWithRetry(content) {
+  const models = ["llama-3.1-70b-versatile", "llama-3.1-8b-instant"];
 
   for (const modelName of models) {
     try {
-      const result = await ai.models.generateContent({
+      const response = await groq.chat.completions.create({
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: content }
+        ],
         model: modelName,
-        contents: content,
-        config: {
-          systemInstruction: SYSTEM_PROMPT,
-          temperature: 0.2,
-          responseMimeType: "application/json",
-          responseSchema: RESPONSE_SCHEMA,
-        },
+        temperature: 0.2,
+        response_format: { type: "json_object" },
       });
-      console.log("Success on model " + modelName);
-      return result;
+      
+      console.log("Success on Groq model " + modelName);
+      return response.choices[0]?.message?.content;
     } catch (err) {
       console.error("Attempt failed for " + modelName + ":", err?.status || err?.message || err);
     }
   }
 
-  // Graceful fallback when Gemini API is rate-limited / overloaded 503
-  console.log("Gemini models busy, using graceful mock fallback for evaluation");
-  return { text: JSON.stringify(MOCK_FALLBACK) };
+  const finalError = new Error("All Groq models overloaded or unavailable after retries");
+  finalError.status = 503;
+  throw finalError;
 }
 
 export async function POST(request) {
@@ -168,8 +119,7 @@ export async function POST(request) {
   }
 
   try {
-    const result = await callGeminiWithRetry(content);
-    const text = result.text;
+    const text = await callGroqWithRetry(content);
 
     let parsed;
     try {
@@ -186,7 +136,13 @@ export async function POST(request) {
 
     return Response.json(parsed, { status: 200 });
   } catch (err) {
-    console.error("Gemini API error after retries:", err?.status || err);
+    console.error("Groq API error after retries:", err?.status || err);
+    if (err?.status === 503) {
+      return Response.json(
+        { error: "The AI model is currently overloaded. Please try again in a minute." },
+        { status: 503 }
+      );
+    }
     return Response.json({ error: "AI service failed. Please try again shortly." }, { status: 500 });
   }
 }
