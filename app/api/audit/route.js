@@ -72,7 +72,7 @@ async function sendWebhookNotification(auditResult, contentSnippet) {
 }
 
 async function callGroqWithRetry(content) {
-  const models = ["llama-3.1-70b-versatile", "llama-3.1-8b-instant"];
+  const models = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"];
 
   for (const modelName of models) {
     try {
