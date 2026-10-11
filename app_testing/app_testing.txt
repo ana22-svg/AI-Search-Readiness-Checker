@@ -1,0 +1,56 @@
+==================================================
+MNB RESEARCH & ABROBOT: TEST EXECUTION LOG
+==================================================
+
+[1. TEST METADATA]
+- Application Name: AuditFlow
+- Target URLs: https://auditflow.mnbresearch.com/, https://www.mnbresearch.com/auditflow#wrap
+- Tester Name / ID: Ananya Palnitkar
+- Date & Time: 01-10-2026, 06:28
+- Device / OS: Windows 11
+- Browser & Version: Chrome v125
+- Screen Resolution: 1920x1080 (Desktop), 390x844 (Mobile DevTools)
+- Network Condition: High-speed Broadband / Throttling 3G / Offline Simulated
+- Test Account Used: shivania.palnitkar@gmail.com (Awaiting full credentials)
+- App / Build Version: v1.0-beta
+
+[2. FRESH USER FIRST IMPRESSIONS & VISUAL AUDIT (Playbook Section 5)]
+Visual & Content Audit Analysis:
+- Theme & Contrast: Uses a clean, high-contrast dark mode palette (white and light grey typography on a pitch-black background) that reduces visual fatigue during floor audits.
+- Visual Hierarchy: Distinct font weight and size hierarchy separates eyebrow text ("BUILT FOR INDIAN REGULATORY REALITY"), primary headers ("You already did the audit. Proving it is the hard part."), and descriptive body paragraphs.
+- Header & Viewport Spacing: The header elements (brand logo on the left, hamburger menu, and [Get started](https://auditflow.mnbresearch.com/signup?plan=essentials) CTA on the right) maintain equal padding and alignment on standard mobile viewports (390x844).
+- Value Proposition: Highly localized for Indian industrial and medical compliance standards, specifically calling out regulatory authorities like FSSAI, NABH, and Factory Inspectorates.
+- Transparency & Pricing: Clearly communicates costs up front ("₹999/mo to start", "No trial — you keep the workspace") without hiding core platform details behind gated demo forms.
+- Copywriting Tone: Uses direct, problem-focused copy ("Photos that prove nothing", "Findings that die in a spreadsheet") paired with concrete platform solutions.
+
+Major UX/Accessibility Feedback: 
+The landing page requires excessive vertical scrolling to consume all the information. The sheer length of the single-page layout negatively impacts accessibility and user navigation, making it difficult to locate specific feature breakdowns or jump quickly to the pricing/industries sections without friction.
+
+[3. PRE-AUTH TEST SUITE EXECUTION (Phases 1, 2, 4, 5, 6)]
+
+| Test ID | Playbook Section | Test Case | Expected Result | Actual Result | Status | Severity |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **TC-PUB-001** | Sec 5: Homepage | Load site, verify assets, check CTAs ([Get started](https://auditflow.mnbresearch.com/signup?plan=essentials), [WhatsApp us](https://wa.me/919711488481)). | All assets load correctly; CTAs route to intended endpoints. | Assets loaded; CTAs function as expected. | PASS | - |
+| **TC-PUB-002** | Sec 6: Navigation | Test header, footer links, and browser Back/Forward routing. | No 404s; clean routing and redirects. | Navigation is stable; no broken links found. | PASS | - |
+| **TC-PUB-003** | Sec 4, 18: Mobile | Resize viewport to 390x844 and 360x800 in DevTools. | No horizontal scrolling, text overflow, or overlapping tap targets. | Layout adapts correctly; hamburger menu functions well. | PASS | - |
+| **TC-PUB-004** | Sec 17, 24: Network | Check Console and Network tab during load and simulated disconnect. | No unhandled JS errors; graceful handling of offline state. | No critical console errors; displays post-internet disconnected message gracefully. | PASS | - |
+| **TC-PUB-005** | Sec 19: Accessibility | Audit page length, navigation ease, and structural flow. | Content is easily navigable for all users. | Page requires excessive scrolling; navigation lacks quick-jump anchor links. | FAIL | P3 |
+| **TC-PUB-006** | Sec 23: SEO | Verify H1/H2 structure, meta tags, and alt text. | Proper hierarchical tags and metadata present. | Verified structural integrity of headers. | PASS | - |
+
+[4. DEFECT / BUG LOG (Section 31)]
+- Bug ID: MNB-002
+- Module: Landing Page / UX
+- Severity: P3 Low / P4 Enhancement
+- Title: Excessive vertical scrolling reduces accessibility
+- Preconditions: Visitor lands on the main URL.
+- Steps to Reproduce: 
+  1) Navigate to the AuditFlow homepage.
+  2) Attempt to reach the "Industries" or "Pricing" sections using a standard mouse wheel or trackpad.
+- Expected Result: Users can easily navigate to key sections without excessive physical scrolling.
+- Actual Result: The page requires heavy, continuous scrolling, which creates friction and lowers overall accessibility for users with motor or navigation constraints.
+- Frequency: Persistent.
+- Suggested Fix: Implement a sticky sub-navigation bar with anchor links (e.g., Features, Industries, Pricing) or condense the vertical content using accordions/tabs.
+
+[5. PHASE 3 CORE FEATURE MATRIX (Pending Credentials)]
+*(Note: Remaining Phase 3 workflows such as offline IndexedDB sync, photo attachments, and framework mapping are marked as BLOCKED pending test account provisioning).*
+==================================================

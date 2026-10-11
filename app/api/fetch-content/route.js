@@ -1,37 +1,51 @@
 import { safeFetchHtml } from "@/lib/ssrf";
 import { extractArticleContent } from "@/lib/extractor";
+import { checkRateLimit, rateLimitExceededResponse } from "@/lib/ratelimit";
+import { validateFetchContentRequest } from "@/lib/schemas";
 
 export async function POST(request) {
+  // 1. Per-IP Rate Limiting (Upstash Redis or in-memory fallback)
+  const rateLimitResult = await checkRateLimit(request, {
+    endpoint: "fetch-content",
+    limit: 20,
+    windowSeconds: 60,
+  });
+
+  if (!rateLimitResult.success) {
+    return rateLimitExceededResponse(rateLimitResult);
+  }
+
+  // 2. Parse request body
   let body;
   try {
     body = await request.json();
   } catch {
     return Response.json(
       { error: "Invalid request body - expected JSON with a \"url\" field." },
-      { status: 400 }
+      { status: 400, headers: rateLimitResult.headers }
     );
   }
 
-  const rawUrl = body?.url;
-
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+  // 3. Zod schema validation for request
+  const validation = validateFetchContentRequest(body);
+  if (!validation.success) {
     return Response.json(
-      { error: "A valid website URL is required." },
-      { status: 400 }
+      { error: validation.error },
+      { status: 400, headers: rateLimitResult.headers }
     );
   }
 
-  const url = rawUrl.trim();
+  const { url } = validation.data;
 
   try {
-    // 1. Fetch HTML safely with SSRF protection, redirect verification, size limits, and timeout
+    // 4. Fetch HTML safely with SSRF protection, redirect verification, size limits, and timeout
     const { html, finalUrl } = await safeFetchHtml(url, {
       timeoutMs: 8000,
       maxSizeBytes: 2 * 1024 * 1024, // 2MB
       maxRedirects: 5,
     });
 
-    // 2. Extract article prose and heading structure using Readability + JSDOM
+    // 5. Extract article prose and heading structure using Readability + JSDOM
     const extracted = extractArticleContent(html, finalUrl);
 
     return Response.json(
@@ -47,7 +61,10 @@ export async function POST(request) {
         textContent: extracted.textContent,
         charCount: extracted.charCount,
       },
-      { status: 200 }
+      {
+        status: 200,
+        headers: rateLimitResult.headers,
+      }
     );
   } catch (err) {
     console.error("fetch-content error for", url, ":", err.message);
@@ -63,19 +80,19 @@ export async function POST(request) {
       message.includes("scheme") ||
       message.includes("credentials")
     ) {
-      return Response.json({ error: message }, { status: 403 });
+      return Response.json({ error: message }, { status: 403, headers: rateLimitResult.headers });
     }
 
     if (message.includes("timed out")) {
-      return Response.json({ error: message }, { status: 504 });
+      return Response.json({ error: message }, { status: 504, headers: rateLimitResult.headers });
     }
 
     if (message.includes("HTTP 403") || message.includes("HTTP 401")) {
-      return Response.json({ error: message }, { status: 403 });
+      return Response.json({ error: message }, { status: 403, headers: rateLimitResult.headers });
     }
 
     if (message.includes("HTTP 404")) {
-      return Response.json({ error: message }, { status: 404 });
+      return Response.json({ error: message }, { status: 404, headers: rateLimitResult.headers });
     }
 
     if (
@@ -83,13 +100,13 @@ export async function POST(request) {
       message.includes("too short") ||
       message.includes("Only web pages")
     ) {
-      return Response.json({ error: message }, { status: 422 });
+      return Response.json({ error: message }, { status: 422, headers: rateLimitResult.headers });
     }
 
     if (message.includes("Invalid URL format")) {
-      return Response.json({ error: message }, { status: 400 });
+      return Response.json({ error: message }, { status: 400, headers: rateLimitResult.headers });
     }
 
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: message }, { status: 500, headers: rateLimitResult.headers });
   }
 }

@@ -1,4 +1,7 @@
-﻿import Groq from "groq-sdk";
+import Groq from "groq-sdk";
+import { checkRateLimit, rateLimitExceededResponse } from "@/lib/ratelimit";
+import { validateAuditRequest } from "@/lib/schemas";
+import { parseAndValidateAuditResult } from "@/lib/json-repair";
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 
@@ -36,20 +39,7 @@ You MUST output your response in valid JSON format exactly matching this schema:
   }
 }`;
 
-function isValidAuditResult(data) {
-  if (!data || typeof data !== "object") return false;
-  if (typeof data.overallScore !== "number") return false;
-  const dims = data.dimensions;
-  if (!dims) return false;
-  for (const key of ["answerability", "entityClarity", "structure"]) {
-    const d = dims[key];
-    if (!d || typeof d.score !== "number" || typeof d.justification !== "string") return false;
-    if (!Array.isArray(d.recommendations)) return false;
-  }
-  return true;
-}
-
-async function sendWebhookNotification(auditResult, contentSnippet) {
+async function sendWebhookNotification(auditResult, contentSnippet, url = null) {
   const webhookUrl = process.env.N8N_WEBHOOK_URL;
   if (!webhookUrl) return;
 
@@ -59,6 +49,7 @@ async function sendWebhookNotification(auditResult, contentSnippet) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         timestamp: new Date().toISOString(),
+        url: url || null,
         overallScore: auditResult.overallScore,
         answerabilityScore: auditResult.dimensions.answerability.score,
         entityClarityScore: auditResult.dimensions.entityClarity.score,
@@ -79,17 +70,16 @@ async function callGroqWithRetry(content) {
       const response = await groq.chat.completions.create({
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: content }
+          { role: "user", content: content },
         ],
         model: modelName,
         temperature: 0.2,
         response_format: { type: "json_object" },
       });
-      
-      console.log("Success on Groq model " + modelName);
+
       return response.choices[0]?.message?.content;
     } catch (err) {
-      console.error("Attempt failed for " + modelName + ":", err?.status || err?.message || err);
+      console.error("Groq model attempt failed for " + modelName + ":", err?.status || err?.message || err);
     }
   }
 
@@ -98,51 +88,107 @@ async function callGroqWithRetry(content) {
   throw finalError;
 }
 
+async function callGroqToRepairJson(badJson, reason) {
+  const repairPrompt = `You are a JSON repair specialist. The previous AI output was malformed or did not conform to the schema.
+Schema required:
+{
+  "overallScore": number (0-100),
+  "dimensions": {
+    "answerability": { "score": number, "justification": string, "recommendations": [string] },
+    "entityClarity": { "score": number, "justification": string, "recommendations": [string] },
+    "structure": { "score": number, "justification": string, "recommendations": [string] }
+  }
+}
+
+Reason for error: ${reason}
+Original output to repair:
+${badJson}
+
+Return ONLY valid JSON matching this schema. Do not include markdown code blocks or text outside JSON.`;
+
+  const response = await groq.chat.completions.create({
+    messages: [{ role: "user", content: repairPrompt }],
+    model: "openai/gpt-oss-120b",
+    temperature: 0.1,
+    response_format: { type: "json_object" },
+  });
+
+  return response.choices[0]?.message?.content;
+}
+
 export async function POST(request) {
+  // 1. Per-IP Rate Limiting (Upstash Redis or in-memory fallback)
+  const rateLimitResult = await checkRateLimit(request, {
+    endpoint: "audit",
+    limit: 10,
+    windowSeconds: 60,
+  });
+
+  if (!rateLimitResult.success) {
+    return rateLimitExceededResponse(rateLimitResult);
+  }
+
+  // 2. Request body parsing
   let body;
   try {
     body = await request.json();
   } catch {
-    return Response.json({ error: "Invalid request body - expected JSON." }, { status: 400 });
+    return Response.json(
+      { error: "Invalid request body - expected JSON." },
+      { status: 400, headers: rateLimitResult.headers }
+    );
   }
 
-  const content = body?.content;
-
-  if (typeof content !== "string" || content.trim().length === 0) {
-    return Response.json({ error: "Content is required." }, { status: 400 });
-  }
-  if (content.trim().length < 50) {
-    return Response.json({ error: "Content is too short to audit meaningfully (minimum 50 characters)." }, { status: 400 });
-  }
-  if (content.length > 50000) {
-    return Response.json({ error: "Content is too long (max 50,000 characters)." }, { status: 400 });
+  // 3. Zod Schema Validation for request
+  const validation = validateAuditRequest(body);
+  if (!validation.success) {
+    return Response.json(
+      { error: validation.error },
+      { status: 400, headers: rateLimitResult.headers }
+    );
   }
 
+  const { content } = validation.data;
+  const targetUrl = typeof body?.url === "string" ? body.url : null;
+
+  // 4. LLM call with model fallback
   try {
-    const text = await callGroqWithRetry(content);
+    const rawAiOutput = await callGroqWithRetry(content);
 
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return Response.json({ error: "AI returned malformed output. Please try again." }, { status: 502 });
+    // 5. Zod Response Validation with Repair-or-Retry step
+    const auditParseResult = await parseAndValidateAuditResult(rawAiOutput, {
+      retryCallback: async (badOutput, errorMsg) => {
+        return callGroqToRepairJson(badOutput, errorMsg);
+      },
+    });
+
+    if (!auditParseResult.success) {
+      return Response.json(
+        { error: auditParseResult.error || "AI returned malformed output. Please try again." },
+        { status: 502, headers: rateLimitResult.headers }
+      );
     }
 
-    if (!isValidAuditResult(parsed)) {
-      return Response.json({ error: "AI output did not match the expected format. Please try again." }, { status: 502 });
-    }
+    const auditData = auditParseResult.data;
 
-    sendWebhookNotification(parsed, content);
+    // 6. Asynchronous n8n webhook notification
+    sendWebhookNotification(auditData, content, targetUrl);
 
-    return Response.json(parsed, { status: 200 });
+    return Response.json(auditData, {
+      status: 200,
+      headers: rateLimitResult.headers,
+    });
   } catch (err) {
     console.error("Groq API error after retries:", err?.status || err);
     if (err?.status === 503) {
       return Response.json(
         { error: "The AI model is currently overloaded. Please try again in a minute." },
-        { status: 503 }
+        { status: 503, headers: rateLimitResult.headers }
       );
     }
-    return Response.json({ error: "AI service failed. Please try again shortly." }, { status: 500 });
+    return Response.json(
+      { error: "AI service failed. Please try again shortly." },
+      { status: 500, headers: rateLimitResult.headers }
+    );
   }
 }

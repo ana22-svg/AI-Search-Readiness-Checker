@@ -1,0 +1,150 @@
+{
+  "name": "GEO Audit Receiver: Webhook -> Google Sheet -> Slack Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "audit-readiness",
+        "responseMode": "onReceived",
+        "responseData": "{\"status\":\"success\",\"message\":\"Audit logged and notification queued.\"}",
+        "options": {}
+      },
+      "id": "1a08f51a-6379-4d87-9fb2-3715c9cb0001",
+      "name": "Audit Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "97e61e1b-b72e-4b71-a472-88f21e05d0cb"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract payload from webhook body or direct root\nconst raw = $input.first().json.body || $input.first().json;\n\nconst overall = Number(raw.overallScore ?? 0);\nconst answerability = Number(raw.answerabilityScore ?? 0);\nconst entityClarity = Number(raw.entityClarityScore ?? 0);\nconst structure = Number(raw.structureScore ?? 0);\nconst url = raw.url || \"Manual Content Paste\";\nconst rawSnippet = String(raw.contentSnippet || \"\").trim();\nconst snippet = rawSnippet.length > 200 ? rawSnippet.slice(0, 197) + \"...\" : rawSnippet;\nconst timestamp = raw.timestamp || new Date().toISOString();\n\nlet statusBadge = \"🟢 High Readiness\";\nlet alertColor = \"#10b981\"; // emerald\n\nif (overall < 50) {\n  statusBadge = \"🔴 Critical Optimization Needed\";\n  alertColor = \"#ef4444\"; // red\n} else if (overall < 75) {\n  statusBadge = \"🟡 Moderate Readiness\";\n  alertColor = \"#f59e0b\"; // amber\n}\n\nconst slackText = `*🔍 New AI Search Readiness Audit*\n*Status:* ${statusBadge}\n*Score:* *${overall}/100*\n*Target:* ${url}\n*Breakdown:*\n• Answerability: *${answerability}/100*\n• Entity Clarity: *${entityClarity}/100*\n• Structure: *${structure}/100*\n*Snippet:* _\"${snippet}\"_`;\n\nreturn [{\n  json: {\n    timestamp,\n    url,\n    overallScore: overall,\n    answerabilityScore: answerability,\n    entityClarityScore: entityClarity,\n    structureScore: structure,\n    contentSnippet: snippet,\n    statusBadge,\n    alertColor,\n    slackText\n  }\n}];"
+      },
+      "id": "2b09f51a-6379-4d87-9fb2-3715c9cb0002",
+      "name": "Format & Calculate Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID || '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms' }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Audits",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $json.timestamp }}",
+            "URL": "={{ $json.url }}",
+            "Overall Score": "={{ $json.overallScore }}",
+            "Answerability Score": "={{ $json.answerabilityScore }}",
+            "Entity Clarity Score": "={{ $json.entityClarityScore }}",
+            "Structure Score": "={{ $json.structureScore }}",
+            "Snippet": "={{ $json.contentSnippet }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "3c09f51a-6379-4d87-9fb2-3715c9cb0003",
+      "name": "Append to Google Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        700,
+        300
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-cred-id",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "channel": {
+          "__rl": true,
+          "value": "={{ $env.SLACK_ALERT_CHANNEL || '#geo-readiness-alerts' }}",
+          "mode": "name"
+        },
+        "text": "={{ $json.slackText }}",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "id": "4d09f51a-6379-4d87-9fb2-3715c9cb0004",
+      "name": "Send Slack Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        300
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-cred-id",
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Audit Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format & Calculate Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format & Calculate Status": {
+      "main": [
+        [
+          {
+            "node": "Append to Google Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append to Google Sheet": {
+      "main": [
+        [
+          {
+            "node": "Send Slack Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "instanceId": "ai-search-readiness-n8n-receiver"
+  }
+}

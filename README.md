@@ -1,4 +1,4 @@
-﻿# GEO & AI Search Readiness Checker
+# GEO & AI Search Readiness Checker
 
 > Internship Project #29 — Marketing & Sales Category (MNB Research x Abrobot.ai)
 
@@ -15,9 +15,12 @@ Search behavior is shifting from traditional keyword-based links to direct AI an
 ## 2. Features
 
 - **Instant Audit Scoring**: Evaluates content across 3 key dimensions: Answerability, Entity Clarity, and Structural Extraction.
-- **Actionable Recommendations**: Returns specific fix-it steps tied to exact phrases and sections in the submitted content.
-- **Robust Input Validation & Error Handling**: Gracefully handles short text (<50 chars), long text (>50,000 chars), missing fields, malformed JSON, and API service rate limits.
-- **n8n Automation Layer**: Asynchronously triggers a webhook on audit completion to log results and send notifications.
+- **Direct URL Auditing**: Fetches and extracts web articles via Mozilla Readability with SSRF protection, redirect verification, size limits, and timeout controls.
+- **Per-IP Rate Limiting**: Production-ready rate limiting using `@upstash/ratelimit` / Upstash Redis with a sliding-window in-memory fallback.
+- **Zod Schema Validation & JSON Repair**: Strict schema validation for incoming requests and LLM outputs, featuring heuristic syntax repair and automated retry callback.
+- **Comprehensive Vitest Suite**: 40+ unit tests verifying URL validation, SSRF blocking, article extraction, Zod schemas, and fallback resiliency.
+- **n8n Automation Layer**: Asynchronously triggers a webhook on audit completion to log rows in Google Sheets and post alerts to Slack (workflow JSON in `/docs`).
+- **Vercel Analytics & Custom Domain**: Real-time traffic analytics and custom domain configuration with security headers.
 - **Mock Mode Toggle**: Allows instant UI testing and demonstration without external API dependencies.
 - **Responsive UI**: Dark-themed dashboard built with Next.js and Tailwind CSS.
 
@@ -25,10 +28,13 @@ Search behavior is shifting from traditional keyword-based links to direct AI an
 
 ## 3. Tech Stack
 
-- **Frontend**: Next.js (App Router), React, Tailwind CSS
-- **AI Scoring**: Google Gemini API (`@google/genai`)
-- **Automation / Workflow**: n8n Webhook Integration
-- **Deployment**: Vercel
+- **Frontend**: Next.js 16 (App Router), React 19, Tailwind CSS 4, `@vercel/analytics`
+- **AI Scoring**: Groq SDK (`groq-sdk`) with multi-model fallback (`gpt-oss-120b`, `qwen3.8-27b`, `gpt-oss-20b`)
+- **Validation & Resiliency**: Zod, Heuristic JSON Repair & Retry
+- **Rate Limiting**: Upstash Redis (`@upstash/ratelimit`, `@upstash/redis`) + In-Memory Sliding Window
+- **Testing**: Vitest
+- **Automation / Workflow**: n8n Webhook -> Google Sheets -> Slack Alert
+- **Deployment**: Vercel (Custom Domain + Security Headers)
 
 ---
 
@@ -107,16 +113,24 @@ flowchart LR
    ```bash
    cp .env.example .env.local
    ```
-   Add your Gemini API key:
+   Add your API keys and configuration:
    ```env
-   GEMINI_API_KEY=your_gemini_api_key_here
-   N8N_WEBHOOK_URL=your_n8n_webhook_url_here
+   GROQ_API_KEY=your_groq_api_key_here
+   N8N_WEBHOOK_URL=https://your-n8n-instance.app.n8n.cloud/webhook/audit-readiness
+   # Optional: Upstash Redis rate limiting
+   UPSTASH_REDIS_REST_URL=https://your-redis.upstash.io
+   UPSTASH_REDIS_REST_TOKEN=your_token
+   NEXT_PUBLIC_APP_URL=https://auditflow.mnbresearch.com
    ```
 3. **Run Dev Server**:
    ```bash
    npm run dev
    ```
-4. **Build Production**:
+4. **Run Unit Tests (Vitest)**:
+   ```bash
+   npm test
+   ```
+5. **Build Production**:
    ```bash
    npm run build
    ```
