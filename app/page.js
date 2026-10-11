@@ -33,18 +33,140 @@ const MOCK_RESULT = {
 };
 
 export default function Home() {
+  const [activeTab, setActiveTab] = useState("text"); // 'text' or 'url'
   const [content, setContent] = useState("");
+  const [url, setUrl] = useState("");
+  const [urlValidationError, setUrlValidationError] = useState("");
+  const [extractedMeta, setExtractedMeta] = useState(null);
+  const [showExtractedPreview, setShowExtractedPreview] = useState(false);
+
   const [isLoading, setIsLoading] = useState(false);
+  const [loadingMessage, setLoadingMessage] = useState("");
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [useMock, setUseMock] = useState(false);
 
   const charCount = content.length;
 
+  // Real-time client-side URL validator
+  const validateUrl = (input) => {
+    if (!input.trim()) {
+      return "Please enter a website URL.";
+    }
+    try {
+      const parsed = new URL(input.trim());
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return "URL must begin with http:// or https://";
+      }
+      if (!parsed.hostname.includes(".")) {
+        return "Please enter a valid domain name (e.g., example.com).";
+      }
+      if (parsed.hostname === "localhost" || parsed.hostname.endsWith(".local")) {
+        return "Localhost and local network domains are blocked.";
+      }
+      return "";
+    } catch {
+      return "Please enter a valid, complete URL (e.g., https://example.com/blog/article).";
+    }
+  };
+
+  const handleUrlChange = (e) => {
+    const val = e.target.value;
+    setUrl(val);
+    if (val.trim()) {
+      setUrlValidationError(validateUrl(val));
+    } else {
+      setUrlValidationError("");
+    }
+  };
+
+  // Direct URL fetch handler
+  const fetchUrlContent = async (targetUrl) => {
+    const validationErr = validateUrl(targetUrl);
+    if (validationErr) {
+      throw new Error(validationErr);
+    }
+
+    setLoadingMessage("Fetching webpage & extracting clean article prose...");
+    const res = await fetch("/api/fetch-content", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: targetUrl.trim() }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to extract content from URL.");
+    }
+
+    return data;
+  };
+
+  const handleFetchOnly = async () => {
+    setError("");
+    setIsLoading(true);
+    try {
+      const data = await fetchUrlContent(url);
+      setContent(data.textContent);
+      setExtractedMeta(data);
+      setShowExtractedPreview(true);
+    } catch (err) {
+      setError(err.message || "Failed to fetch URL content.");
+    } finally {
+      setIsLoading(false);
+      setLoadingMessage("");
+    }
+  };
+
+  const executeAudit = async (textToAudit) => {
+    if (useMock) {
+      setLoadingMessage("Auditing content (Mock Mode)...");
+      await new Promise((r) => setTimeout(r, 700));
+      setResult(MOCK_RESULT);
+      return;
+    }
+
+    setLoadingMessage("Auditing content with AI Search Readiness models...");
+    const res = await fetch("/api/audit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: textToAudit }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to complete audit.");
+    }
+    setResult(data);
+  };
+
   const handleAudit = async (e) => {
     e.preventDefault();
     setError("");
 
+    if (activeTab === "url") {
+      const validationErr = validateUrl(url);
+      if (validationErr) {
+        setError(validationErr);
+        return;
+      }
+
+      setIsLoading(true);
+      try {
+        const fetchedData = await fetchUrlContent(url);
+        setContent(fetchedData.textContent);
+        setExtractedMeta(fetchedData);
+        await executeAudit(fetchedData.textContent);
+      } catch (err) {
+        setError(err.message || "Something went wrong.");
+      } finally {
+        setIsLoading(false);
+        setLoadingMessage("");
+      }
+      return;
+    }
+
+    // Text paste mode
     if (!content.trim()) {
       setError("Please enter content to audit.");
       return;
@@ -61,39 +183,20 @@ export default function Home() {
     }
 
     setIsLoading(true);
-
-    if (useMock) {
-      setTimeout(() => {
-        setResult(MOCK_RESULT);
-        setIsLoading(false);
-      }, 800);
-      return;
-    }
-
     try {
-      const res = await fetch("/api/audit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to complete audit.");
-      }
-
-      setResult(data);
+      await executeAudit(content);
     } catch (err) {
       setError(err.message || "Something went wrong. Please try again.");
     } finally {
       setIsLoading(false);
+      setLoadingMessage("");
     }
   };
 
   const resetForm = () => {
     setResult(null);
     setError("");
+    setExtractedMeta(null);
   };
 
   return (
@@ -137,35 +240,179 @@ export default function Home() {
               </p>
             </div>
 
+            {/* Input Mode Tabs */}
+            <div className="flex p-1 bg-slate-900 border border-slate-800 rounded-xl max-w-md mx-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("text");
+                  setError("");
+                }}
+                className={`flex-1 py-2 text-sm font-medium rounded-lg transition flex items-center justify-center space-x-2 ${
+                  activeTab === "text"
+                    ? "bg-indigo-600 text-white shadow"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                <span>Paste Text</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("url");
+                  setError("");
+                }}
+                className={`flex-1 py-2 text-sm font-medium rounded-lg transition flex items-center justify-center space-x-2 ${
+                  activeTab === "url"
+                    ? "bg-indigo-600 text-white shadow"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+                <span>Audit URL</span>
+              </button>
+            </div>
+
             <form onSubmit={handleAudit} className="space-y-4">
-              <div className="relative rounded-xl border border-slate-800 bg-slate-900/90 shadow-2xl overflow-hidden focus-within:border-indigo-500 transition">
-                <textarea
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  placeholder="Paste your article draft, landing page copy, or web content here..."
-                  className="w-full h-64 p-4 bg-transparent text-slate-200 placeholder-slate-500 focus:outline-none resize-y text-sm sm:text-base leading-relaxed"
-                  disabled={isLoading}
-                />
-                <div className="px-4 py-2 bg-slate-900 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-400">
-                  <span>Minimum 50 characters required</span>
-                  <span className={charCount > 50000 ? "text-red-400 font-medium" : ""}>
-                    {charCount.toLocaleString()} / 50,000 chars
-                  </span>
+              {activeTab === "url" ? (
+                /* URL Input Tab */
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                      Article / Webpage URL
+                    </label>
+                    <div className="relative rounded-xl border border-slate-800 bg-slate-900/90 shadow-xl overflow-hidden focus-within:border-indigo-500 transition">
+                      <div className="flex items-center px-4">
+                        <svg className="w-5 h-5 text-slate-500 shrink-0 mr-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
+                        </svg>
+                        <input
+                          type="url"
+                          value={url}
+                          onChange={handleUrlChange}
+                          placeholder="https://example.com/blog/what-is-generative-engine-optimization"
+                          className="w-full py-4 bg-transparent text-slate-200 placeholder-slate-500 focus:outline-none text-sm sm:text-base"
+                          disabled={isLoading}
+                        />
+                      </div>
+                    </div>
+                    {urlValidationError && (
+                      <p className="text-xs text-amber-400 pl-1">{urlValidationError}</p>
+                    )}
+                    <p className="text-xs text-slate-500 pl-1">
+                      Server fetches the URL, strips headers/navigation/ads with Readability, and extracts clean prose.
+                    </p>
+                  </div>
+
+                  {/* Extracted Metadata Card */}
+                  {extractedMeta && (
+                    <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                            Extracted Successfully
+                          </span>
+                          <h3 className="text-sm font-semibold text-white mt-1 line-clamp-1">
+                            {extractedMeta.title}
+                          </h3>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowExtractedPreview(!showExtractedPreview)}
+                          className="text-xs text-indigo-400 hover:text-indigo-300 font-medium underline"
+                        >
+                          {showExtractedPreview ? "Hide Extracted Text" : "View Extracted Text"}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-slate-400 pt-2 border-t border-slate-800">
+                        <div>
+                          <span className="text-slate-500 block">Characters:</span>
+                          <span className="font-semibold text-slate-200">
+                            {extractedMeta.charCount.toLocaleString()}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block">Headings (H1-H3):</span>
+                          <span className="font-semibold text-slate-200">
+                            {extractedMeta.headingsCount} detected
+                          </span>
+                        </div>
+                        <div className="col-span-2 sm:col-span-1">
+                          <span className="text-slate-500 block">Source:</span>
+                          <span className="font-semibold text-slate-200 truncate block">
+                            {extractedMeta.siteName || new URL(url).hostname}
+                          </span>
+                        </div>
+                      </div>
+
+                      {showExtractedPreview && (
+                        <div className="mt-3 pt-3 border-t border-slate-800">
+                          <div className="max-h-48 overflow-y-auto text-xs text-slate-300 font-mono bg-slate-950 p-3 rounded-lg border border-slate-800/80 whitespace-pre-wrap leading-relaxed">
+                            {content}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {!extractedMeta && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleFetchOnly}
+                        disabled={isLoading || !url.trim() || !!urlValidationError}
+                        className="text-xs font-medium text-slate-400 hover:text-indigo-400 transition flex items-center space-x-1 disabled:opacity-50 disabled:pointer-events-none"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                        </svg>
+                        <span>Preview extracted content only</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </div>
+              ) : (
+                /* Paste Text Input Tab */
+                <div className="relative rounded-xl border border-slate-800 bg-slate-900/90 shadow-2xl overflow-hidden focus-within:border-indigo-500 transition">
+                  <textarea
+                    value={content}
+                    onChange={(e) => setContent(e.target.value)}
+                    placeholder="Paste your article draft, landing page copy, or web content here..."
+                    className="w-full h-64 p-4 bg-transparent text-slate-200 placeholder-slate-500 focus:outline-none resize-y text-sm sm:text-base leading-relaxed"
+                    disabled={isLoading}
+                  />
+                  <div className="px-4 py-2 bg-slate-900 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-400">
+                    <span>Minimum 50 characters required</span>
+                    <span className={charCount > 50000 ? "text-red-400 font-medium" : ""}>
+                      {charCount.toLocaleString()} / 50,000 chars
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {error && (
                 <div className="p-4 rounded-lg bg-red-950/50 border border-red-800/60 text-red-300 text-sm flex items-start space-x-2">
                   <svg className="w-5 h-5 text-red-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                   </svg>
-                  <span>{error}</span>
+                  <span className="leading-relaxed">{error}</span>
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={isLoading || charCount === 0}
+                disabled={
+                  isLoading ||
+                  (activeTab === "text" && charCount === 0) ||
+                  (activeTab === "url" && (!url.trim() || !!urlValidationError))
+                }
                 className="w-full py-3.5 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed font-medium text-white shadow-lg shadow-indigo-600/25 transition duration-150 flex items-center justify-center space-x-2"
               >
                 {isLoading ? (
@@ -174,10 +421,12 @@ export default function Home() {
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                     </svg>
-                    <span>Auditing Content with Gemini...</span>
+                    <span>{loadingMessage || "Processing..."}</span>
                   </>
                 ) : (
-                  <span>Analyze Content Readiness</span>
+                  <span>
+                    {activeTab === "url" ? "Fetch & Analyze URL" : "Analyze Content Readiness"}
+                  </span>
                 )}
               </button>
             </form>
@@ -189,7 +438,11 @@ export default function Home() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
               <div>
                 <h2 className="text-2xl font-bold text-white tracking-tight">Audit Report</h2>
-                <p className="text-slate-400 text-sm">Evaluation results generated by Gemini AI</p>
+                <p className="text-slate-400 text-sm">
+                  {extractedMeta?.title
+                    ? `Source: ${extractedMeta.title}`
+                    : "Evaluation results generated by AI Search Auditor"}
+                </p>
               </div>
               <button
                 onClick={resetForm}
@@ -335,7 +588,7 @@ export default function Home() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800 py-6 text-center text-xs text-slate-500">
-        AI Search Readiness Checker &copy; {new Date().getFullYear()} — Built with Next.js, Tailwind CSS & Google Gemini API
+        AI Search Readiness Checker &copy; {new Date().getFullYear()} - Built with Next.js, Tailwind CSS & Groq API
       </footer>
     </div>
   );
